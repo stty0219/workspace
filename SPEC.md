@@ -42,7 +42,7 @@
 | img | string | `data:image/jpeg;base64,...`，沒有就空字串 |
 | createdAt | timestamp | 一律用 `serverTimestamp()`（伺服器時間） |
 
-顯示名稱寫在 `config.js` 的 UID 對照表，用暱稱，不放本名或 Email。
+集合 `profiles`，文件 ID 為 UID，欄位 `name`（string，1～20 字）：暱稱，各自登入後點右上角頭像設定；只能改自己的。`config.js` 只放兩個成員的 UID。
 
 ## 安全
 - 存取控制靠 `firestore.rules`：只允許兩個指定 UID 讀取與新增，不可修改、刪除。
