@@ -9,11 +9,12 @@
 <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-<div id="login">
+<div id="login" class="wait">
  <form>
   <div class="brand"><span class="logo">W</span>登入 Workspace</div>
   <input type="email" placeholder="Email" autocomplete="username" required>
   <input type="password" placeholder="密碼" autocomplete="current-password" required>
+  <p id="loginErr" role="alert"></p>
   <button>登入</button>
  </form>
 </div>
@@ -24,7 +25,7 @@
  <div class="actions">
   <button class="icon" id="theme" aria-label="切換深色模式" title="切換深色模式"><svg viewBox="0 0 24 24"><path d="M20 14.500A8 8 0 0 1 9.500 4a8 8 0 1 0 10.500 10.500z"/></svg></button>
   <button class="icon" id="logout" aria-label="登出" title="登出"><svg viewBox="0 0 24 24"><path d="M14 4H5v16h9M10 12h11M17 8l4 4-4 4"/></svg></button>
-  <span class="av">我</span>
+  <span class="av" id="meAv">我</span>
  </div>
 </header>
 <nav>

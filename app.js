@@ -1,3 +1,7 @@
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
+import { firebaseConfig, members } from './config.js';
+
 const $ = s => document.querySelector(s);
 
 // 假資料。之後接 Firebase 時，只需要換掉這一段和 store 物件。
@@ -99,9 +103,56 @@ $('#theme').onclick = () => {
   const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
   theme(t); try { localStorage.setItem('theme', t); } catch {}
 };
-// 原型用的假登入，任何帳密都可以；之後換成 Firebase Authentication
-$('#login form').onsubmit = e => { e.preventDefault(); e.target.reset(); $('#login').hidden = true; render(); };
-$('#logout').onclick = () => $('#login').hidden = false;
+// 登入：Firebase Authentication（Email + 密碼），登入狀態預設保存在瀏覽器
+const AUTH_ERRORS = {
+  'auth/invalid-credential': '帳號或密碼錯誤',
+  'auth/wrong-password': '帳號或密碼錯誤',
+  'auth/user-not-found': '帳號或密碼錯誤',
+  'auth/invalid-email': 'Email 格式不正確',
+  'auth/user-disabled': '此帳號已停用',
+  'auth/too-many-requests': '嘗試次數太多，請稍後再試',
+  'auth/network-request-failed': '網路連線失敗，請檢查網路'
+};
+const loginForm = $('#login form'), loginBtn = $('#login button');
+function loginError(msg){ $('#loginErr').textContent = msg; }
+function showLogin(msg = ''){
+  $('#login').hidden = false; $('#login').classList.remove('wait');
+  loginError(msg);
+}
+
+if (!firebaseConfig.apiKey){
+  showLogin('尚未設定 Firebase：請填寫 config.js');
+  loginBtn.disabled = true;
+} else {
+  const auth = getAuth(initializeApp(firebaseConfig));
+  let denied = false;
+
+  onAuthStateChanged(auth, user => {
+    if (!user) { showLogin(denied ? '此帳號無權使用' : ''); denied = false; return; }
+    if (!members[user.uid]) { denied = true; signOut(auth); return; } // 真正擋資料的是 firestore.rules
+    const others = Object.entries(members).filter(([uid]) => uid !== user.uid);
+    if (others.length) real[0].name = others[0][1];
+    $('#meAv').textContent = members[user.uid][0];
+    $('#login').hidden = true; loginError('');
+    render();
+  });
+
+  loginForm.onsubmit = async e => {
+    e.preventDefault();
+    const [email, pass] = loginForm.querySelectorAll('input');
+    loginError(''); loginBtn.disabled = true; loginBtn.textContent = '登入中…';
+    try {
+      await signInWithEmailAndPassword(auth, email.value.trim(), pass.value);
+      loginForm.reset();
+    } catch (err) {
+      loginError(AUTH_ERRORS[err.code] || '登入失敗，請稍後再試（' + (err.code || '未知錯誤') + '）');
+      pass.value = '';
+    } finally {
+      loginBtn.disabled = false; loginBtn.textContent = '登入';
+    }
+  };
+  $('#logout').onclick = () => signOut(auth);
+}
 
 $('#send').onclick = send;
 $('#attach').onclick = () => $('#file').click();
