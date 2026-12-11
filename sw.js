@@ -33,3 +33,13 @@ self.addEventListener('fetch', e => {
     }
   })());
 });
+
+// 點通知：切回已開啟的視窗，沒有就開新的
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const win = list.find(c => c.url.startsWith(self.registration.scope));
+    return win ? win.focus() : self.clients.openWindow('./');
+  })());
+});

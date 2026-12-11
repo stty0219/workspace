@@ -6,7 +6,9 @@ import {
 } from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
 import { firebaseConfig, members } from './config.js';
 
-const $ = s => document.querySelector(s);
+let pipWin = null;  // 浮動視窗（Document Picture-in-Picture）
+// 對話區搬進浮動視窗後，主文件找不到的元素改到浮動視窗裡找
+const $ = s => document.querySelector(s) || (pipWin && pipWin.document.querySelector(s));
 const PAGE = 50;          // 每次載入幾則
 const MAX_TEXT = 4000;    // 與 firestore.rules 一致
 
@@ -104,10 +106,11 @@ let db = null;
 const messagesCol = () => collection(db, 'messages');
 
 function startChat(){
-  stick = true; olderLoaded = false; oldest = null;
+  stick = true; olderLoaded = false; oldest = null; ready = false;
   const q = query(messagesCol(), orderBy('createdAt', 'desc'), limit(PAGE));
   unsub = onSnapshot(q, { includeMetadataChanges: true }, snap => {
-    for (const ch of snap.docChanges({ includeMetadataChanges: true })){
+    const changes = snap.docChanges({ includeMetadataChanges: true });
+    for (const ch of changes){
       if (ch.type === 'removed'){
         const m = msgs.get(ch.doc.id);
         // 還沒載入更舊的頁面時，畫面就等於最新 50 則；被伺服器拒絕的本機訊息也要移除
@@ -116,7 +119,7 @@ function startChat(){
     }
     if (!olderLoaded){ oldest = snap.docs[snap.docs.length - 1] || null; hasMore = snap.size >= PAGE; }
     render();
-    onSnapshotHook(snap);
+    notifyNew(snap, changes);
   }, err => {
     $('#msgs').replaceChildren(el('div', 'day', '無法讀取訊息（' + err.code + '）'));
   });
@@ -126,8 +129,93 @@ function stopChat(){
   unsub = null; msgs.clear(); oldest = null; hasMore = false;
   $('#msgs').replaceChildren(); $('#list').replaceChildren();
 }
-// 第 5 階段（通知）會掛在這裡
-let onSnapshotHook = () => {};
+// ---------- 通知與未讀數 ----------
+// 第一次從伺服器拿到的資料是歷史訊息，不通知；之後新增的對方訊息才通知
+let ready = false, unread = 0;
+const TITLE = document.title, NOTE_TAG = 'workspace-msg';
+const away = () => !(document.visibilityState === 'visible' && document.hasFocus())
+  && !(pipWin && pipWin.document.hasFocus());
+
+function notifyNew(snap, changes){
+  if (!ready){ if (!snap.metadata.fromCache) ready = true; return; }
+  for (const ch of changes){
+    if (ch.type !== 'added' || ch.doc.metadata.hasPendingWrites) continue;
+    const d = ch.doc.data();
+    if (d.uid === me.uid || !away()) continue;
+    unread++;
+    showNote(d);
+  }
+  updateUnread();
+}
+async function showNote(d){
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const body = d.text ? d.text.slice(0, 120) : '[圖片]';
+  const opt = { body, icon: './icons/icon-192.png', tag: NOTE_TAG, renotify: true };
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (reg) await reg.showNotification(other.name, opt);
+    else new Notification(other.name, opt);
+  } catch (err) { console.warn('通知失敗', err); }
+}
+function updateUnread(){
+  document.title = unread ? '(' + unread + ') ' + TITLE : TITLE;
+  if (pipWin) pipWin.document.title = (unread ? '(' + unread + ') ' : '') + other.name;
+  if ('setAppBadge' in navigator) (unread ? navigator.setAppBadge(unread) : navigator.clearAppBadge()).catch(() => {});
+}
+async function seen(){
+  if (away() || !unread) return;
+  unread = 0; updateUnread();
+  const reg = await navigator.serviceWorker?.getRegistration();
+  if (reg) (await reg.getNotifications({ tag: NOTE_TAG })).forEach(n => n.close());
+}
+window.addEventListener('focus', seen);
+document.addEventListener('visibilitychange', seen);
+
+function updateNotifyBtn(){
+  $('#notify').hidden = !me || !('Notification' in window) || Notification.permission !== 'default';
+}
+$('#notify').onclick = async () => {
+  const p = await Notification.requestPermission();
+  if (p === 'denied') alert('通知已被封鎖，可在瀏覽器網址列左側的網站設定重新開啟。');
+  updateNotifyBtn();
+};
+
+// ---------- 浮動視窗 ----------
+// 把整個對話區搬進永遠置頂的小視窗；關閉小視窗時搬回來。只支援電腦版 Chrome / Edge。
+const pipHolder = el('div', 'pipHolder');
+pipHolder.append(el('div', '', '對話已在浮動視窗中開啟'));
+const backBtn = el('button', 'textbtn', '回到主視窗');
+backBtn.onclick = () => pipWin && pipWin.close();
+pipHolder.append(backBtn);
+
+async function openFloat(){
+  if (pipWin){ pipWin.focus(); return; }
+  const main = document.querySelector('main'), light = $('#light');
+  try {
+    pipWin = await documentPictureInPicture.requestWindow({ width: 380, height: 560 });
+  } catch (err) { alert('無法開啟浮動視窗（' + err.message + '）'); return; }
+  const d = pipWin.document;
+  d.documentElement.lang = 'zh-Hant';
+  d.documentElement.dataset.theme = document.documentElement.dataset.theme;
+  const css = d.createElement('link');
+  css.rel = 'stylesheet'; css.href = new URL('./style.css', location.href).href;
+  css.onload = () => { stick = true; scrollBottom(); };
+  d.head.append(css);
+  d.body.classList.add('pip');
+  main.replaceWith(pipHolder);
+  d.body.append(main, light);
+  updateUnread();
+  d.addEventListener('paste', onPaste);
+  pipWin.addEventListener('focus', seen);
+  pipWin.addEventListener('pagehide', () => {
+    pipHolder.replaceWith(main);
+    document.body.append(light);
+    pipWin = null;
+    stick = true; scrollBottom();
+  });
+}
+$('#float').hidden = !('documentPictureInPicture' in window);
+$('#float').onclick = openFloat;
 
 async function loadOlder(){
   if (loadingOlder || !hasMore || !oldest) return;
@@ -200,7 +288,10 @@ async function send(){
 function autosize(){ const t = $('#input'); t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
 
 // 深色模式：預設跟隨系統，手動切換後記住
-function theme(t){ document.documentElement.dataset.theme = t; }
+function theme(t){
+  document.documentElement.dataset.theme = t;
+  if (pipWin) pipWin.document.documentElement.dataset.theme = t;
+}
 let saved; try { saved = localStorage.getItem('theme'); } catch {}
 theme(saved || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
 $('#theme').onclick = () => {
@@ -236,7 +327,8 @@ if (!firebaseConfig.apiKey){
   let denied = false;
 
   onAuthStateChanged(auth, user => {
-    stopChat(); me = null;
+    stopChat(); me = null; unread = 0; updateUnread();
+    if (pipWin) pipWin.close();
     if (!user) { showLogin(denied ? '此帳號無權使用' : ''); denied = false; return; }
     if (!members[user.uid]) { denied = true; signOut(auth); return; } // 真正擋資料的是 firestore.rules
     me = user;
@@ -247,6 +339,7 @@ if (!firebaseConfig.apiKey){
     $('#headAv').textContent = other.name[0];
     $('#login').hidden = true; loginError('');
     renderList();
+    updateNotifyBtn();
     startChat();
   });
 
@@ -272,13 +365,15 @@ $('#attach').onclick = () => $('#file').click();
 $('#file').onchange = e => pick(e.target.files[0]);
 $('#cancel').onclick = clearPending;
 $('#input').oninput = autosize;
+autosize();
 $('#input').onkeydown = e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); send(); }
 };
-document.addEventListener('paste', e => {
+function onPaste(e){
   const f = [...e.clipboardData.files].find(f => f.type.startsWith('image/'));
   if (f){ e.preventDefault(); pick(f); }
-});
+}
+document.addEventListener('paste', onPaste);
 $('#light').onclick = () => $('#light').style.display = 'none';
 $('#back').onclick = () => $('#app').classList.remove('open');
 if (matchMedia('(max-width:720px)').matches) $('#app').classList.remove('open');

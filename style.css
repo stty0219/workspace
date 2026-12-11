@@ -39,6 +39,15 @@ header .actions{margin-left:auto;display:flex;align-items:center;gap:8px}
 #loginErr{color:#c4314b;font-size:13px;min-height:1em}
 #loginErr:empty{display:none}
 #back{display:none;font-size:22px}
+.textbtn{border:1px solid var(--line);border-radius:6px;padding:4px 10px;font-size:12px;background:var(--panel)}
+.textbtn:hover{border-color:var(--accent);color:var(--accent)}
+[hidden]{display:none!important}
+.pipHolder{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:var(--sub)}
+body.pip main{display:flex!important;height:100vh;height:100dvh}
+body.pip #back,body.pip .tab{display:none!important}
+body.pip #msgs{padding:12px}
+body.pip footer{padding:6px 10px 10px}
+body.pip .msg .body{max-width:82%}
 #msgs{flex:1;overflow:auto;padding:16px 8%}
 .day{text-align:center;color:var(--sub);font-size:12px;margin:8px 0 14px}
 .msg{display:flex;gap:8px;margin-bottom:12px;align-items:flex-start}
