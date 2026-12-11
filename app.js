@@ -282,3 +282,6 @@ document.addEventListener('paste', e => {
 $('#light').onclick = () => $('#light').style.display = 'none';
 $('#back').onclick = () => $('#app').classList.remove('open');
 if (matchMedia('(max-width:720px)').matches) $('#app').classList.remove('open');
+
+// PWA：註冊 service worker（需要 http(s)，直接開檔案無效）
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(err => console.warn('service worker 註冊失敗', err));
