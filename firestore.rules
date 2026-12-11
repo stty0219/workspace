@@ -4,7 +4,7 @@ service cloud.firestore {
 
     function isMember() {
       // 換成兩個帳號的 UID
-      return request.auth != null && request.auth.uid in ['UID_1', 'UID_2'];
+      return request.auth != null && request.auth.uid in ['nWHeYQAMqFNmkBcFQys5zxV5KtV2', 'uaNybBcwX4ZvsehMd5NFooJglWN2'];
     }
 
     match /messages/{id} {

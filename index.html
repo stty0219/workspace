@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>聊天 | Workspace</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div id="login">
+ <form>
+  <div class="brand"><span class="logo">W</span>登入 Workspace</div>
+  <input type="email" placeholder="Email" autocomplete="username" required>
+  <input type="password" placeholder="密碼" autocomplete="current-password" required>
+  <button>登入</button>
+ </form>
+</div>
+<div id="app" class="open">
+<header>
+ <div class="brand"><span class="logo">W</span>Workspace</div>
+ <div class="search">搜尋</div>
+ <div class="actions">
+  <button class="icon" id="theme" aria-label="切換深色模式" title="切換深色模式"><svg viewBox="0 0 24 24"><path d="M20 14.500A8 8 0 0 1 9.500 4a8 8 0 1 0 10.500 10.500z"/></svg></button>
+  <button class="icon" id="logout" aria-label="登出" title="登出"><svg viewBox="0 0 24 24"><path d="M14 4H5v16h9M10 12h11M17 8l4 4-4 4"/></svg></button>
+  <span class="av">我</span>
+ </div>
+</header>
+<nav>
+ <button><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg>活動</button>
+ <button class="on"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>聊天</button>
+ <button><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>行事曆</button>
+ <button><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></svg>檔案</button>
+</nav>
+<aside><h2>聊天</h2><div id="list"></div></aside>
+<main>
+ <div class="head">
+  <button id="back" aria-label="返回">‹</button>
+  <span class="av" id="headAv"></span><b id="headName"></b>
+  <span class="tab on">聊天</span><span class="tab">檔案</span>
+ </div>
+ <div id="msgs"></div>
+ <footer>
+  <div class="composer">
+   <div id="pending"><img id="thumb" alt="待傳送圖片"><span id="size"></span><button id="cancel">✕ 移除</button></div>
+   <div class="line">
+    <textarea id="input" rows="1" placeholder="輸入訊息"></textarea>
+    <button class="icon" id="attach" aria-label="附加圖片"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.500"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg></button>
+    <button class="icon" id="send" aria-label="傳送"><svg viewBox="0 0 24 24"><path d="M4 4l17 8-17 8 3-8zM7 12h14"/></svg></button>
+    <input type="file" id="file" accept="image/*" hidden>
+   </div>
+  </div>
+ </footer>
+</main>
+</div>
+<div id="light"><img alt="放大圖片"></div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>

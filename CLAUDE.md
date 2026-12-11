@@ -27,4 +27,4 @@
 6. 部署到 GitHub Pages，依 `SPEC.md` 驗收清單逐項檢查
 
 ## 本機測試
-`python3 -m http.server 8000`，開 `http://localhost:8000`（直接點開檔案無法使用模組與 service worker）。
+`npx http-server -p 8000 -c-1`（`-c-1` 關閉快取），開 `http://localhost:8000`（直接點開檔案無法使用模組與 service worker）。
