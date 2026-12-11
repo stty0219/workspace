@@ -1,22 +1,22 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js';
+import {
+  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  collection, query, orderBy, limit, startAfter, onSnapshot, getDocs, addDoc, serverTimestamp
+} from 'https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js';
 import { firebaseConfig, members } from './config.js';
 
 const $ = s => document.querySelector(s);
+const PAGE = 50;          // 每次載入幾則
+const MAX_TEXT = 4000;    // 與 firestore.rules 一致
 
-// 假資料。之後接 Firebase 時，只需要換掉這一段和 store 物件。
-const real = [
- {id:'r1', name:'小明', msgs:[
-  {me:false, text:'午餐要吃什麼？', time:'11:42'},
-  {me:true,  text:'樓下那間麵店？', time:'11:43'},
-  {me:false, text:'好，12 點電梯口見', time:'11:44'}]}
-];
-let current = real[0], pending = null, job = 0;
-const now = () => new Date().toTimeString().slice(0,5);
+let me = null, other = { uid: '', name: '' };
+let pending = null, job = 0;
 
-const store = {
-  send(chat, msg){ chat.msgs.push(msg); render(); }
-};
+// 訊息資料：id → { uid, text, img, at(Date), local(尚未寫入伺服器), node(畫面元素) }
+const msgs = new Map();
+let unsub = null, oldest = null, hasMore = false, olderLoaded = false, loadingOlder = false;
+let stick = true;         // 是否黏在最底部（新訊息進來時自動捲到底）
 
 function el(tag, cls, text){
   const e = document.createElement(tag);
@@ -24,37 +24,132 @@ function el(tag, cls, text){
   if (text !== undefined) e.textContent = text; // 一律用 textContent，避免訊息被當成 HTML 執行
   return e;
 }
-function render(){
-  const list = $('#list'); list.replaceChildren();
-  for (const c of real){
-    const last = c.msgs[c.msgs.length-1];
-    const b = el('button','chat'+(c===current?' on':''));
-    const meta = el('span','meta'), row = el('span','row');
-    row.append(el('span','name',c.name), el('small','',last.time));
-    meta.append(row, el('small','preview',(last.me?'你: ':'')+(last.text || '[圖片]')));
-    b.append(el('span','av',c.name[0]), meta);
-    b.onclick = () => { current = c; $('#app').classList.add('open'); render(); };
-    list.append(b);
-  }
-  $('#headName').textContent = current.name;
-  $('#headAv').textContent = current.name[0];
-  const box = $('#msgs'); box.replaceChildren(el('div','day','今天'));
-  for (const m of current.msgs){
-    const row = el('div','msg'+(m.me?' me':''));
-    const body = el('div','body'), bubble = el('div','bubble');
-    if (m.img){
-      const i = el('img'); i.src = m.img; i.alt = '圖片';
-      i.onload = () => box.scrollTop = box.scrollHeight;
-      i.onclick = () => { $('#light img').src = m.img; $('#light').style.display = 'grid'; };
-      bubble.append(i);
-    }
-    if (m.text) bubble.append(m.text);
-    body.append(el('div','info',(m.me?'':current.name+'  ')+m.time), bubble);
-    row.append(el('span','av',current.name[0]), body);
-    box.append(row);
-  }
-  box.scrollTop = box.scrollHeight;
+const pad = n => String(n).padStart(2, '0');
+const fmtTime = d => pad(d.getHours()) + ':' + pad(d.getMinutes());
+function fmtDay(d){
+  const today = new Date(); today.setHours(0,0,0,0);
+  const day = new Date(d); day.setHours(0,0,0,0);
+  const diff = Math.round((today - day) / 86400000);
+  if (diff === 0) return '今天';
+  if (diff === 1) return '昨天';
+  return (d.getFullYear() !== today.getFullYear() ? d.getFullYear() + '年' : '') + (d.getMonth()+1) + '月' + d.getDate() + '日';
 }
+function shortTime(d){ return fmtDay(d) === '今天' ? fmtTime(d) : (d.getMonth()+1) + '/' + d.getDate(); }
+const sorted = () => [...msgs.values()].sort((a, b) => a.at - b.at);
+
+function showLight(src){ $('#light img').src = src; $('#light').style.display = 'grid'; }
+
+// 每則訊息只建立一次畫面元素，之後重排時重複使用（避免圖片重新解碼）
+function nodeFor(m){
+  if (m.node) return m.node;
+  const mine = m.uid === me.uid;
+  const row = el('div', 'msg' + (mine ? ' me' : ''));
+  const body = el('div', 'body'), bubble = el('div', 'bubble');
+  if (m.img){
+    const i = el('img'); i.src = m.img; i.alt = '圖片';
+    i.onload = () => { if (stick) scrollBottom(); };
+    i.onclick = () => showLight(m.img);
+    bubble.append(i);
+  }
+  if (m.text) bubble.append(m.text);
+  m.info = el('div', 'info');
+  body.append(m.info, bubble);
+  row.append(el('span', 'av', (members[m.uid] || '?')[0]), body);
+  return m.node = row;
+}
+function scrollBottom(){ const box = $('#msgs'); box.scrollTop = box.scrollHeight; }
+
+function renderList(){
+  const list = $('#list'); list.replaceChildren();
+  const all = sorted(), last = all[all.length - 1];
+  const b = el('button', 'chat on');
+  const meta = el('span', 'meta'), row = el('span', 'row');
+  row.append(el('span', 'name', other.name), el('small', '', last ? shortTime(last.at) : ''));
+  const preview = last ? (last.uid === me.uid ? '你: ' : '') + (last.text || '[圖片]') : '尚無訊息';
+  meta.append(row, el('small', 'preview', preview));
+  b.append(el('span', 'av', other.name[0] || '?'), meta);
+  b.onclick = () => $('#app').classList.add('open');
+  list.append(b);
+}
+
+function render(mode){
+  const box = $('#msgs');
+  const prevH = box.scrollHeight, prevTop = box.scrollTop;
+  const out = [];
+  if (msgs.size && !hasMore) out.push(el('div', 'day', '— 對話開始 —'));
+  let lastDay = '';
+  for (const m of sorted()){
+    const day = fmtDay(m.at);
+    if (day !== lastDay){ out.push(el('div', 'day', day)); lastDay = day; }
+    nodeFor(m);
+    m.info.textContent = (m.uid === me.uid ? '' : (members[m.uid] || '') + '  ') + fmtTime(m.at) + (m.local ? '  傳送中…' : '');
+    out.push(m.node);
+  }
+  box.replaceChildren(...out);
+  if (mode === 'older') box.scrollTop = prevTop + (box.scrollHeight - prevH); // 載入舊訊息時維持目前位置
+  else if (stick) scrollBottom();
+  renderList();
+}
+
+function put(doc){
+  const d = doc.data({ serverTimestamps: 'estimate' }); // 伺服器時間尚未回來時，先用本機估計值
+  const old = msgs.get(doc.id);
+  const m = old || { uid: d.uid, text: d.text || '', img: d.img || '' };
+  m.at = d.createdAt ? d.createdAt.toDate() : new Date();
+  m.local = doc.metadata.hasPendingWrites;
+  msgs.set(doc.id, m);
+}
+
+let db = null;
+const messagesCol = () => collection(db, 'messages');
+
+function startChat(){
+  stick = true; olderLoaded = false; oldest = null;
+  const q = query(messagesCol(), orderBy('createdAt', 'desc'), limit(PAGE));
+  unsub = onSnapshot(q, { includeMetadataChanges: true }, snap => {
+    for (const ch of snap.docChanges({ includeMetadataChanges: true })){
+      if (ch.type === 'removed'){
+        const m = msgs.get(ch.doc.id);
+        // 還沒載入更舊的頁面時，畫面就等於最新 50 則；被伺服器拒絕的本機訊息也要移除
+        if (!olderLoaded || (m && m.local)) msgs.delete(ch.doc.id);
+      } else put(ch.doc);
+    }
+    if (!olderLoaded){ oldest = snap.docs[snap.docs.length - 1] || null; hasMore = snap.size >= PAGE; }
+    render();
+    onSnapshotHook(snap);
+  }, err => {
+    $('#msgs').replaceChildren(el('div', 'day', '無法讀取訊息（' + err.code + '）'));
+  });
+}
+function stopChat(){
+  if (unsub) unsub();
+  unsub = null; msgs.clear(); oldest = null; hasMore = false;
+  $('#msgs').replaceChildren(); $('#list').replaceChildren();
+}
+// 第 5 階段（通知）會掛在這裡
+let onSnapshotHook = () => {};
+
+async function loadOlder(){
+  if (loadingOlder || !hasMore || !oldest) return;
+  loadingOlder = true;
+  try {
+    const snap = await getDocs(query(messagesCol(), orderBy('createdAt', 'desc'), startAfter(oldest), limit(PAGE)));
+    olderLoaded = true;
+    snap.forEach(put);
+    if (snap.size) oldest = snap.docs[snap.docs.length - 1];
+    hasMore = snap.size >= PAGE;
+    render('older');
+  } catch (err) {
+    console.error(err);
+  } finally {
+    loadingOlder = false;
+  }
+}
+$('#msgs').addEventListener('scroll', () => {
+  const box = $('#msgs');
+  stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  if (box.scrollTop < 120) loadOlder();
+});
 
 // 壓縮到可放進 Firestore 單筆文件（上限 1 MiB）的大小
 const LIMIT = 900000;
@@ -87,11 +182,20 @@ async function pick(file){
   } catch { alert('這張圖片無法讀取，請改用 JPG 或 PNG。'); }
 }
 function clearPending(){ job++; pending = null; $('#pending').style.display = 'none'; $('#file').value = ''; }
-function send(){
+async function send(){
+  if (!me || !db) return;
   const text = $('#input').value.trim();
   if (!text && !pending) return;
-  store.send(current, {me:true, text, img:pending, time:now()});
+  if (text.length > MAX_TEXT){ alert('訊息超過 ' + MAX_TEXT + ' 字，請分段傳送。'); return; }
+  const img = pending || '';
   $('#input').value = ''; autosize(); clearPending();
+  stick = true;
+  try {
+    // 離線時會先顯示在畫面上，連線後自動送出
+    await addDoc(messagesCol(), { uid: me.uid, text, img, createdAt: serverTimestamp() });
+  } catch (err) {
+    alert('傳送失敗（' + (err.code || err.message) + '）');
+  }
 }
 function autosize(){ const t = $('#input'); t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
 
@@ -103,6 +207,7 @@ $('#theme').onclick = () => {
   const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
   theme(t); try { localStorage.setItem('theme', t); } catch {}
 };
+
 // 登入：Firebase Authentication（Email + 密碼），登入狀態預設保存在瀏覽器
 const AUTH_ERRORS = {
   'auth/invalid-credential': '帳號或密碼錯誤',
@@ -124,17 +229,25 @@ if (!firebaseConfig.apiKey){
   showLogin('尚未設定 Firebase：請填寫 config.js');
   loginBtn.disabled = true;
 } else {
-  const auth = getAuth(initializeApp(firebaseConfig));
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  // 本機快取（IndexedDB），多分頁共用；已下載過的訊息與圖片不再重抓
+  db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
   let denied = false;
 
   onAuthStateChanged(auth, user => {
+    stopChat(); me = null;
     if (!user) { showLogin(denied ? '此帳號無權使用' : ''); denied = false; return; }
     if (!members[user.uid]) { denied = true; signOut(auth); return; } // 真正擋資料的是 firestore.rules
-    const others = Object.entries(members).filter(([uid]) => uid !== user.uid);
-    if (others.length) real[0].name = others[0][1];
+    me = user;
+    const o = Object.entries(members).find(([uid]) => uid !== user.uid) || ['', '對方'];
+    other = { uid: o[0], name: o[1] };
     $('#meAv').textContent = members[user.uid][0];
+    $('#headName').textContent = other.name;
+    $('#headAv').textContent = other.name[0];
     $('#login').hidden = true; loginError('');
-    render();
+    renderList();
+    startChat();
   });
 
   loginForm.onsubmit = async e => {
@@ -169,4 +282,3 @@ document.addEventListener('paste', e => {
 $('#light').onclick = () => $('#light').style.display = 'none';
 $('#back').onclick = () => $('#app').classList.remove('open');
 if (matchMedia('(max-width:720px)').matches) $('#app').classList.remove('open');
-render();
